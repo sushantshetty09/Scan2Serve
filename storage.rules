@@ -1,0 +1,45 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+             exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+    
+    function isHotelOwner(userId) {
+      return isAuthenticated() && 
+             request.auth.uid == userId;
+    }
+
+    // Hotel photos - hotel owners can upload their own photos
+    match /hotels/{userId}/photos/{photoId} {
+      allow read: if true; // Anyone can read hotel photos
+      allow write: if isHotelOwner(userId);
+      allow delete: if isHotelOwner(userId) || isAdmin();
+    }
+
+    // Menu item photos - hotel owners can upload their own menu photos
+    match /hotels/{userId}/menu/{photoId} {
+      allow read: if true; // Anyone can read menu photos
+      allow write: if isHotelOwner(userId);
+      allow delete: if isHotelOwner(userId) || isAdmin();
+    }
+
+    // Admin photos - only admins can upload
+    match /admins/{adminId}/photos/{photoId} {
+      allow read: if true;
+      allow write: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Deny all other access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

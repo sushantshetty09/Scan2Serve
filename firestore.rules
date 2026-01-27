@@ -1,0 +1,65 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    
+    function isHotelOwner(hotelId) {
+      return isAuthenticated() && 
+             request.auth.uid == hotelId;
+    }
+    
+    function canAccessHotel(hotelId) {
+      return isAdmin() || isHotelOwner(hotelId);
+    }
+
+    // Admins collection - only admins can read/write
+    match /admins/{adminId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Hotels collection
+    match /hotels/{hotelId} {
+      // Anyone can read hotel data for QR code access
+      allow read: if true;
+      
+      // Only admins can create hotels (during registration) or hotel owners can update their own
+      allow create: if isAuthenticated() && 
+                     request.auth.uid == resource.data.userId;
+      
+      allow update: if canAccessHotel(hotelId);
+      
+      allow delete: if isAdmin();
+      
+      // Hotel photos subcollection
+      match /hotelPhotos/{photoId} {
+        allow read, write: if canAccessHotel(hotelId);
+      }
+    }
+
+    // Menu items collection
+    match /menuItems/{itemId} {
+      // Anyone can read menu items (for customer view)
+      allow read: if true;
+      
+      // Only hotel owners can create/update/delete their own menu items
+      allow create: if isAuthenticated() && 
+                     request.auth.uid == resource.data.hotelId;
+      
+      allow update, delete: if isAuthenticated() && 
+                            get(/databases/$(database)/documents/menuItems/$(itemId)).data.hotelId == request.auth.uid;
+    }
+
+    // Users collection (if needed for additional user data)
+    match /users/{userId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+  }
+}
