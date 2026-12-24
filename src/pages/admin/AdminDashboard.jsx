@@ -1,432 +1,260 @@
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { useToast } from '../../contexts/ToastContext'
-import { hotelService } from '../../firebase/services'
-import { 
-  Building, 
-  Users, 
-  Clock, 
-  CheckCircle, 
-  XCircle, 
-  Power,
-  Eye,
-  Search,
-  Filter,
-  LogOut
-} from 'lucide-react'
+import { adminService, hotelService } from '../../firebase/services'
+import { errorMessage, formatDateTime } from '../../lib/format'
+import AppHeader from '../../components/AppHeader'
+import SectionHeader from '../../components/SectionHeader'
+import HotelDetailModal from './HotelDetailModal'
+import { Building, CheckCircle, Clock, Eye, Power, RotateCcw, Search, ShoppingBag, XCircle } from 'lucide-react'
+
+const STATUS_STYLE = {
+  approved: 'bg-leaf/15 text-leaf',
+  pending: 'bg-saffron/25 text-amber-900',
+  rejected: 'bg-brand-100 text-brand-800'
+}
+
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'pending', label: 'Pending' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'rejected', label: 'Rejected' }
+]
+
+const Stat = ({ icon: Icon, label, value, hint, tone, index = 0 }) => (
+  <div style={{ '--i': index }} className="card card-hover flex animate-stagger items-center gap-4 !p-5">
+    <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${tone}`}><Icon className="h-6 w-6" /></span>
+    <div className="min-w-0">
+      <p className="text-xs font-semibold uppercase tracking-[0.15em] text-gray-500">{label}</p>
+      <p className="font-display text-3xl font-bold leading-tight">{value}</p>
+      {hint && <p className="truncate text-xs text-gray-500">{hint}</p>}
+    </div>
+  </div>
+)
+
+/** Action buttons for one hotel; `compact` renders icon buttons for the table. */
+const HotelActions = ({ hotel, onApprove, onReject, onDeactivate, onReactivate, compact }) => {
+  const btn = (label, Icon, onClick, style) =>
+    compact ? (
+      <button key={label} onClick={onClick} className={`icon-btn ${style}`} aria-label={`${label} ${hotel.hotelName}`} title={label}>
+        <Icon className="h-4 w-4" />
+      </button>
+    ) : (
+      <button key={label} onClick={onClick} className={label === 'Reject' || label === 'Deactivate' ? 'btn-danger' : 'btn-primary'}>
+        <Icon className="mr-2 h-4 w-4" /> {label}
+      </button>
+    )
+
+  const list = []
+  if (hotel.approvalStatus !== 'approved') list.push(btn('Approve', CheckCircle, () => onApprove(hotel), 'hover:!bg-leaf/15 hover:!text-leaf'))
+  if (hotel.approvalStatus === 'pending') list.push(btn('Reject', XCircle, () => onReject(hotel), 'hover:!bg-brand-50 hover:!text-brand-700'))
+  if (hotel.approvalStatus === 'approved' && hotel.isActive) list.push(btn('Deactivate', Power, () => onDeactivate(hotel), 'hover:!bg-brand-50 hover:!text-brand-700'))
+  if (hotel.approvalStatus === 'approved' && !hotel.isActive) list.push(btn('Reactivate', RotateCcw, () => onReactivate(hotel), 'hover:!bg-leaf/15 hover:!text-leaf'))
+  return list
+}
 
 const AdminDashboard = () => {
   const [hotels, setHotels] = useState([])
-  const [filteredHotels, setFilteredHotels] = useState([])
-  const [selectedHotel, setSelectedHotel] = useState(null)
+  const [platform, setPlatform] = useState(null)
+  const [selected, setSelected] = useState(null)
   const [filter, setFilter] = useState('all')
-  const [searchTerm, setSearchTerm] = useState('')
+  const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
-  const [showModal, setShowModal] = useState(false)
   const navigate = useNavigate()
-  const { setUserRole } = useAuth()
+  const { logout } = useAuth()
   const { addToast } = useToast()
 
-  useEffect(() => {
-    fetchHotels()
-  }, [])
-
-  useEffect(() => {
-    filterAndSearchHotels()
-  }, [hotels, filter, searchTerm])
-
-  const fetchHotels = async () => {
+  const fetchHotels = useCallback(async () => {
     try {
-      const hotelsData = await hotelService.getAllHotels()
-      setHotels(hotelsData)
+      setHotels(await hotelService.getAllHotels())
     } catch (error) {
-      addToast('Failed to fetch hotels', 'error')
+      addToast(errorMessage(error), 'error')
     } finally {
       setLoading(false)
     }
-  }
+  }, [addToast])
 
-  const filterAndSearchHotels = () => {
-    let filtered = hotels
+  useEffect(() => {
+    fetchHotels()
+    adminService.getPlatformStats(30).then(setPlatform).catch(() => setPlatform(null))
+  }, [fetchHotels])
 
-    // Apply status filter
-    if (filter !== 'all') {
-      filtered = filtered.filter(hotel => hotel.approvalStatus === filter)
-    }
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return hotels.filter((h) =>
+      (filter === 'all' || h.approvalStatus === filter) &&
+      (!term || [h.hotelName, h.ownerName, h.email, h.phone].some((f) => (f || '').toLowerCase().includes(term)))
+    )
+  }, [hotels, filter, search])
 
-    // Apply search filter
-    if (searchTerm) {
-      filtered = filtered.filter(hotel => 
-        hotel.hotelName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        hotel.ownerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        hotel.email.toLowerCase().includes(searchTerm.toLowerCase())
-      )
-    }
+  const counts = useMemo(() => ({
+    all: hotels.length,
+    pending: hotels.filter((h) => h.approvalStatus === 'pending').length,
+    approved: hotels.filter((h) => h.approvalStatus === 'approved').length,
+    rejected: hotels.filter((h) => h.approvalStatus === 'rejected').length,
+    live: hotels.filter((h) => h.approvalStatus === 'approved' && h.isActive).length,
+    pro: hotels.filter((h) => h.plan === 'pro').length
+  }), [hotels])
 
-    setFilteredHotels(filtered)
-  }
-
-  const handleApprove = async (hotelId) => {
+  const runAction = async (action, message) => {
     try {
-      const qrCodeId = `hotel_${hotelId}_${Date.now()}`
-      await hotelService.updateHotel(hotelId, {
-        approvalStatus: 'approved',
-        qrCodeId,
-        approvedAt: new Date()
-      })
-      addToast('Hotel approved successfully', 'success')
+      await action()
+      addToast(message, 'success')
+      setSelected(null)
       fetchHotels()
     } catch (error) {
-      addToast('Failed to approve hotel', 'error')
+      addToast(errorMessage(error), 'error')
     }
   }
 
-  const handleReject = async (hotelId) => {
-    try {
-      await hotelService.updateHotel(hotelId, {
-        approvalStatus: 'rejected'
-      })
-      addToast('Hotel rejected', 'success')
-      fetchHotels()
-    } catch (error) {
-      addToast('Failed to reject hotel', 'error')
-    }
+  const actionHandlers = {
+    onApprove: (h) => runAction(() => adminService.setHotelStatus(h.id, 'approved'), `${h.hotelName} approved`),
+    onReject: (h) => runAction(() => adminService.setHotelStatus(h.id, 'rejected'), `${h.hotelName} rejected`),
+    onDeactivate: (h) => {
+      if (!window.confirm(`Deactivate ${h.hotelName}? Its menu will be hidden from customers.`)) return
+      runAction(() => adminService.setHotelActive(h.id, false), `${h.hotelName} deactivated`)
+    },
+    onReactivate: (h) => runAction(() => adminService.setHotelActive(h.id, true), `${h.hotelName} reactivated`)
   }
+  const handlePlan = (h, plan) => runAction(() => adminService.setHotelPlan(h.id, plan), `${h.hotelName} moved to ${plan === 'pro' ? 'Pro' : 'Free'}`)
 
-  const handleDeactivate = async (hotelId) => {
-    try {
-      await hotelService.updateHotel(hotelId, {
-        isActive: false
-      })
-      addToast('Hotel deactivated', 'success')
-      fetchHotels()
-    } catch (error) {
-      addToast('Failed to deactivate hotel', 'error')
-    }
-  }
-
-  const handleLogout = () => {
-    setUserRole(null)
+  const handleLogout = async () => {
+    await logout()
     navigate('/admin/login')
   }
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-800'
-      case 'pending':
-        return 'bg-yellow-100 text-yellow-800'
-      case 'rejected':
-        return 'bg-red-100 text-red-800'
-      default:
-        return 'bg-gray-100 text-gray-800'
-    }
-  }
-
-  const getStats = () => {
-    const total = hotels.length
-    const pending = hotels.filter(h => h.approvalStatus === 'pending').length
-    const active = hotels.filter(h => h.approvalStatus === 'approved' && h.isActive).length
-    
-    return { total, pending, active }
-  }
-
-  const stats = getStats()
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading dashboard...</p>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-4">
-            <h1 className="text-2xl font-bold text-gray-900">Admin Dashboard</h1>
-            <button
-              onClick={handleLogout}
-              className="flex items-center space-x-2 text-gray-600 hover:text-gray-900"
-            >
-              <LogOut className="h-5 w-5" />
-              <span>Logout</span>
+    <div className="min-h-screen bg-paper">
+      <AppHeader title="Admin" subtitle="Platform administration" onLogout={handleLogout} homeTo="/admin/dashboard" />
+
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat icon={Building} label="Restaurants" value={counts.all} hint={`${counts.pro} on Pro`} tone="bg-gray-200 text-ink" />
+          <Stat index={1} icon={Clock} label="Awaiting review" value={counts.pending} hint="Approve or reject below" tone="bg-saffron/25 text-amber-900" />
+          <Stat index={2} icon={CheckCircle} label="Live now" value={counts.live} hint="Approved and active" tone="bg-leaf/15 text-leaf" />
+          <Stat index={3} icon={ShoppingBag} label="Orders · 30 days" value={platform ? platform.orders : '—'} hint={platform ? `${platform.feedback} reviews` : 'Loading…'} tone="bg-brand-100 text-brand-700" />
+        </div>
+
+        <SectionHeader title="Restaurants" description="Review registrations, control visibility and set plans.">
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <input type="search" className="input-field pl-10" placeholder="Search name, owner, email, phone"
+              value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search restaurants" />
+          </div>
+        </SectionHeader>
+
+        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filter by status">
+          {FILTERS.map((f) => (
+            <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id}
+              className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors ${
+                filter === f.id ? 'border-ink bg-ink text-cream' : 'border-gray-300 bg-cream text-gray-700 hover:border-ink'
+              }`}>
+              {f.label}
+              <span className={`rounded-full px-1.5 text-xs ${filter === f.id ? 'bg-cream/20' : 'bg-gray-200'}`}>{counts[f.id]}</span>
             </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="card">
-            <div className="flex items-center">
-              <div className="bg-blue-100 rounded-full p-3 mr-4">
-                <Building className="h-6 w-6 text-blue-600" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-gray-600">Total Hotels</p>
-                <p className="text-2xl font-bold text-gray-900">{stats.total}</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="card">
-            <div className="flex items-center">
-              <div className="bg-yellow-100 rounded-full p-3 mr-4">
-                <Clock className="h-6 w-6 text-yellow-600" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-gray-600">Pending Requests</p>
-                <p className="text-2xl font-bold text-gray-900">{stats.pending}</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="card">
-            <div className="flex items-center">
-              <div className="bg-green-100 rounded-full p-3 mr-4">
-                <CheckCircle className="h-6 w-6 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-gray-600">Active Hotels</p>
-                <p className="text-2xl font-bold text-gray-900">{stats.active}</p>
-              </div>
-            </div>
-          </div>
+          ))}
         </div>
 
-        {/* Filters */}
-        <div className="card mb-6">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search hotels..."
-                  className="input-field pl-10"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              <Filter className="h-5 w-5 text-gray-500" />
-              <select
-                className="input-field"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option value="all">All Status</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Hotels Table */}
-        <div className="card">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Hotel
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Owner
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {filteredHotels.map((hotel) => (
-                  <tr key={hotel.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        <div className="h-10 w-10 flex-shrink-0">
-                          <img
-                            className="h-10 w-10 rounded-full object-cover"
-                            src={hotel.profilePhotoUrl || '/placeholder-hotel.jpg'}
-                            alt=""
-                          />
-                        </div>
-                        <div className="ml-4">
-                          <div className="text-sm font-medium text-gray-900">
-                            {hotel.hotelName}
-                          </div>
-                          <div className="text-sm text-gray-500">
-                            {hotel.email}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{hotel.ownerName}</div>
-                      <div className="text-sm text-gray-500">{hotel.phone}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(hotel.approvalStatus)}`}>
-                        {hotel.approvalStatus}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                      <button
-                        onClick={() => {
-                          setSelectedHotel(hotel)
-                          setShowModal(true)
-                        }}
-                        className="text-blue-600 hover:text-blue-900"
-                      >
+        <div className="overflow-hidden rounded-2xl border border-gray-200 bg-cream">
+          {loading ? (
+            <div className="space-y-3 p-6">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-14" />)}</div>
+          ) : visible.length === 0 ? (
+            <p className="p-10 text-center text-gray-600">No restaurants match this view.</p>
+          ) : (
+            <>
+            <ul className="divide-y divide-gray-200 md:hidden">
+              {visible.map((hotel, i) => (
+                <li key={hotel.id} style={{ '--i': Math.min(i, 10) }} className="animate-stagger space-y-3 p-4">
+                  <div className="flex items-center gap-3">
+                    <img src={hotel.profilePhotoUrl || '/placeholder-hotel.svg'} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-ink">{hotel.hotelName}</p>
+                      <p className="truncate text-xs text-gray-500">{hotel.ownerName} · {hotel.email}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`badge capitalize ${STATUS_STYLE[hotel.approvalStatus] || 'bg-gray-100 text-gray-600'}`}>{hotel.approvalStatus}</span>
+                    {!hotel.isActive && <span className="badge bg-gray-200 text-gray-600">Inactive</span>}
+                    <select value={hotel.plan || 'free'} onChange={(e) => handlePlan(hotel, e.target.value)}
+                      className="input-field !w-auto !py-1 !text-xs" aria-label={`Plan for ${hotel.hotelName}`}>
+                      <option value="free">Free</option>
+                      <option value="pro">Pro</option>
+                    </select>
+                    <div className="ml-auto flex items-center gap-1">
+                      <button onClick={() => setSelected(hotel)} className="icon-btn" aria-label={`View ${hotel.hotelName}`} title="View details">
                         <Eye className="h-4 w-4" />
                       </button>
-                      {hotel.approvalStatus === 'pending' && (
-                        <>
-                          <button
-                            onClick={() => handleApprove(hotel.id)}
-                            className="text-green-600 hover:text-green-900"
-                          >
-                            <CheckCircle className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={() => handleReject(hotel.id)}
-                            className="text-red-600 hover:text-red-900"
-                          >
-                            <XCircle className="h-4 w-4" />
-                          </button>
-                        </>
-                      )}
-                      {hotel.approvalStatus === 'approved' && hotel.isActive && (
-                        <button
-                          onClick={() => handleDeactivate(hotel.id)}
-                          className="text-orange-600 hover:text-orange-900"
-                        >
-                          <Power className="h-4 w-4" />
-                        </button>
-                      )}
-                    </td>
+                      <HotelActions hotel={hotel} compact {...actionHandlers} />
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="min-w-full text-sm">
+                <thead className="border-b border-gray-200 bg-gray-100/70 text-left text-xs font-semibold uppercase tracking-[0.12em] text-gray-500">
+                  <tr>
+                    <th scope="col" className="px-5 py-3">Restaurant</th>
+                    <th scope="col" className="px-5 py-3">Owner</th>
+                    <th scope="col" className="px-5 py-3">Status</th>
+                    <th scope="col" className="px-5 py-3">Plan</th>
+                    <th scope="col" className="px-5 py-3 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* Hotel Detail Modal */}
-      {showModal && selectedHotel && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6">
-              <div className="flex justify-between items-start mb-6">
-                <h2 className="text-2xl font-bold text-gray-900">Hotel Details</h2>
-                <button
-                  onClick={() => setShowModal(false)}
-                  className="text-gray-400 hover:text-gray-600"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="space-y-6">
-                {/* Hotel Info */}
-                <div>
-                  <h3 className="text-lg font-semibold mb-3">Hotel Information</h3>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-sm text-gray-600">Hotel Name</p>
-                      <p className="font-medium">{selectedHotel.hotelName}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-gray-600">Owner Name</p>
-                      <p className="font-medium">{selectedHotel.ownerName}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-gray-600">Email</p>
-                      <p className="font-medium">{selectedHotel.email}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-gray-600">Phone</p>
-                      <p className="font-medium">{selectedHotel.phone}</p>
-                    </div>
-                  </div>
-                  <div className="mt-4">
-                    <p className="text-sm text-gray-600">Address</p>
-                    <p className="font-medium">{selectedHotel.address}</p>
-                  </div>
-                  <div className="mt-4">
-                    <p className="text-sm text-gray-600">Description</p>
-                    <p className="font-medium">{selectedHotel.description}</p>
-                  </div>
-                </div>
-
-                {/* Hotel Photos */}
-                {selectedHotel.hotelPhotos && selectedHotel.hotelPhotos.length > 0 && (
-                  <div>
-                    <h3 className="text-lg font-semibold mb-3">Hotel Photos</h3>
-                    <div className="grid grid-cols-3 gap-4">
-                      {selectedHotel.hotelPhotos.map((photo, index) => (
-                        <img
-                          key={index}
-                          src={photo}
-                          alt={`Hotel photo ${index + 1}`}
-                          className="w-full h-32 object-cover rounded-lg"
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Actions */}
-                <div className="flex space-x-4 pt-4 border-t">
-                  {selectedHotel.approvalStatus === 'pending' && (
-                    <>
-                      <button
-                        onClick={() => {
-                          handleApprove(selectedHotel.id)
-                          setShowModal(false)
-                        }}
-                        className="btn-primary"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => {
-                          handleReject(selectedHotel.id)
-                          setShowModal(false)
-                        }}
-                        className="btn-danger"
-                      >
-                        Reject
-                      </button>
-                    </>
-                  )}
-                  <button
-                    onClick={() => setShowModal(false)}
-                    className="btn-secondary"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {visible.map((hotel, i) => (
+                    <tr key={hotel.id} style={{ '--i': Math.min(i, 10) }} className="animate-stagger align-middle transition-colors hover:bg-white/60">
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-3">
+                          <img src={hotel.profilePhotoUrl || '/placeholder-hotel.svg'} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-ink">{hotel.hotelName}</p>
+                            <p className="truncate text-xs text-gray-500">{formatDateTime(hotel.createdAt)}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-4">
+                        <p className="text-ink">{hotel.ownerName}</p>
+                        <p className="text-xs text-gray-500">{hotel.email}</p>
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className={`badge capitalize ${STATUS_STYLE[hotel.approvalStatus] || 'bg-gray-100 text-gray-600'}`}>{hotel.approvalStatus}</span>
+                          {!hotel.isActive && <span className="badge bg-gray-200 text-gray-600">Inactive</span>}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4">
+                        <select value={hotel.plan || 'free'} onChange={(e) => handlePlan(hotel, e.target.value)}
+                          className="input-field !w-auto !py-1.5 !text-xs" aria-label={`Plan for ${hotel.hotelName}`}>
+                          <option value="free">Free</option>
+                          <option value="pro">Pro</option>
+                        </select>
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex items-center justify-end gap-1">
+                          <button onClick={() => setSelected(hotel)} className="icon-btn" aria-label={`View ${hotel.hotelName}`} title="View details">
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <HotelActions hotel={hotel} compact {...actionHandlers} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
+            </>
+          )}
         </div>
+      </main>
+
+      {selected && (
+        <HotelDetailModal
+          hotel={selected}
+          onClose={() => setSelected(null)}
+          actions={<HotelActions hotel={selected} {...actionHandlers} />}
+        />
       )}
     </div>
   )

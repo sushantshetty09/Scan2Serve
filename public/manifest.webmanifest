@@ -1,0 +1,12 @@
+{
+  "name": "Scan2Serves",
+  "short_name": "Scan2Serves",
+  "description": "QR digital menu, table ordering and live kitchen dashboard for restaurants.",
+  "start_url": "/hotel/dashboard",
+  "display": "standalone",
+  "background_color": "#f9fafb",
+  "theme_color": "#2563eb",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

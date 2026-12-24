@@ -31,5 +31,11 @@ dist-ssr
 .env.production.local
 
 # Firebase
-firebase.json
+
 .firebaserc
+
+# Test output
+coverage
+tests/e2e/.results
+tests/e2e/screenshots
+playwright-report

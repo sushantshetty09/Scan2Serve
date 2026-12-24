@@ -1,65 +1,185 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper functions
-    function isAuthenticated() {
+
+    // ---------- Helpers ----------
+    function signedIn() {
       return request.auth != null;
     }
-    
+
     function isAdmin() {
-      return isAuthenticated() && 
-             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
-    }
-    
-    function isHotelOwner(hotelId) {
-      return isAuthenticated() && 
-             request.auth.uid == hotelId;
-    }
-    
-    function canAccessHotel(hotelId) {
-      return isAdmin() || isHotelOwner(hotelId);
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
-    // Admins collection - only admins can read/write
-    match /admins/{adminId} {
-      allow read, write: if isAdmin();
+    function isOwner(hotelId) {
+      return signedIn() && request.auth.uid == hotelId;
     }
 
-    // Hotels collection
+    function hotelData(hotelId) {
+      return get(/databases/$(database)/documents/hotels/$(hotelId)).data;
+    }
+
+    function hotelIsLive(hotelId) {
+      let h = hotelData(hotelId);
+      return h.approvalStatus == 'approved' && h.isActive == true;
+    }
+
+    function hotelTakesOrders(hotelId) {
+      let h = hotelData(hotelId);
+      return h.approvalStatus == 'approved' && h.isActive == true && h.get('acceptingOrders', true) == true;
+    }
+
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function str(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function stampedNow(field) {
+      return request.resource.data[field] == request.time;
+    }
+
+    // ---------- Admins: created manually in the console ----------
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // ---------- Hotels: doc id = owner uid ----------
     match /hotels/{hotelId} {
-      // Anyone can read hotel data for QR code access
-      allow read: if true;
-      
-      // Only admins can create hotels (during registration) or hotel owners can update their own
-      allow create: if isAuthenticated() && 
-                     request.auth.uid == resource.data.userId;
-      
-      allow update: if canAccessHotel(hotelId);
-      
+      allow get: if isOwner(hotelId) || isAdmin()
+                 || (resource.data.approvalStatus == 'approved' && resource.data.isActive == true);
+
+      // Public QR lookup must filter on approvalStatus == approved and isActive == true.
+      allow list: if isAdmin()
+                  || (resource.data.approvalStatus == 'approved' && resource.data.isActive == true);
+
+      allow create: if isOwner(hotelId)
+        && request.resource.data.userId == hotelId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.approvalStatus == 'pending'
+        && request.resource.data.isActive == true
+        && request.resource.data.plan == 'free'
+        && str(request.resource.data.qrCodeId, 8, 64)
+        && str(request.resource.data.hotelName, 1, 100)
+        && str(request.resource.data.ownerName, 1, 100)
+        && stampedNow('createdAt');
+
+      allow update: if (
+          isOwner(hotelId)
+          && onlyChanges(['hotelName', 'ownerName', 'phone', 'address', 'description',
+                          'hotelPhotos', 'profilePhotoUrl', 'frameStyle', 'tableCount',
+                          'acceptingOrders', 'openingHours', 'updatedAt'])
+          && request.resource.data.hotelPhotos.size() <= 6
+          && request.resource.data.tableCount is int
+          && request.resource.data.tableCount >= 1 && request.resource.data.tableCount <= 200
+          && request.resource.data.frameStyle in ['royal', 'modern', 'botanical']
+        ) || (
+          isAdmin()
+          && onlyChanges(['approvalStatus', 'approvedAt', 'isActive', 'plan', 'updatedAt'])
+          && request.resource.data.approvalStatus in ['pending', 'approved', 'rejected']
+          && request.resource.data.plan in ['free', 'pro']
+        );
+
       allow delete: if isAdmin();
-      
-      // Hotel photos subcollection
-      match /hotelPhotos/{photoId} {
-        allow read, write: if canAccessHotel(hotelId);
-      }
     }
 
-    // Menu items collection
+    // ---------- Menu items ----------
+    function validMenuItem() {
+      let d = request.resource.data;
+      return str(d.itemName, 1, 100)
+        && str(d.description, 0, 500)
+        && str(d.category, 1, 50)
+        && d.price is number && d.price >= 0 && d.price <= 1000000
+        && (d.offerPrice == null || (d.offerPrice is number && d.offerPrice >= 0))
+        && d.isAvailable is bool
+        && d.isVeg is bool
+        && d.isSpecial is bool
+        && d.spiceLevel is int && d.spiceLevel >= 0 && d.spiceLevel <= 3;
+    }
+
     match /menuItems/{itemId} {
-      // Anyone can read menu items (for customer view)
       allow read: if true;
-      
-      // Only hotel owners can create/update/delete their own menu items
-      allow create: if isAuthenticated() && 
-                     request.auth.uid == resource.data.hotelId;
-      
-      allow update, delete: if isAuthenticated() && 
-                            get(/databases/$(database)/documents/menuItems/$(itemId)).data.hotelId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.hotelId == request.auth.uid && validMenuItem();
+      allow update: if signedIn() && resource.data.hotelId == request.auth.uid
+                    && request.resource.data.hotelId == resource.data.hotelId
+                    && validMenuItem();
+      allow delete: if signedIn() && resource.data.hotelId == request.auth.uid;
     }
 
-    // Users collection (if needed for additional user data)
-    match /users/{userId} {
-      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    // ---------- Orders: customers place without login ----------
+    function validNewOrder() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['hotelId', 'tableNumber', 'items', 'itemCount', 'total',
+                               'status', 'customerName', 'note', 'createdAt'])
+        && d.status == 'new'
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 50
+        && d.itemCount is int && d.itemCount >= 1 && d.itemCount <= 500
+        && d.total is number && d.total >= 0 && d.total <= 1000000
+        && str(d.tableNumber, 1, 10)
+        && str(d.customerName, 0, 60)
+        && str(d.note, 0, 300)
+        && stampedNow('createdAt')
+        && hotelTakesOrders(d.hotelId);
+    }
+
+    match /orders/{orderId} {
+      // Order ids are random; the customer tracks their own order by id.
+      allow get: if true;
+      allow list: if isAdmin() || (signedIn() && resource.data.hotelId == request.auth.uid);
+      allow create: if validNewOrder();
+      allow update: if signedIn() && resource.data.hotelId == request.auth.uid
+                    && onlyChanges(['status', 'updatedAt'])
+                    && request.resource.data.status in ['new', 'preparing', 'ready', 'served', 'cancelled'];
+      allow delete: if false;
+    }
+
+    // ---------- Waiter calls / bill requests ----------
+    match /serviceRequests/{requestId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.hotelId == request.auth.uid);
+      allow create: if request.resource.data.keys().hasOnly(['hotelId', 'tableNumber', 'type', 'status', 'createdAt'])
+                    && request.resource.data.type in ['waiter', 'bill', 'water']
+                    && request.resource.data.status == 'open'
+                    && str(request.resource.data.tableNumber, 1, 10)
+                    && stampedNow('createdAt')
+                    && hotelIsLive(request.resource.data.hotelId);
+      allow update: if signedIn() && resource.data.hotelId == request.auth.uid
+                    && onlyChanges(['status', 'resolvedAt'])
+                    && request.resource.data.status == 'resolved';
+      allow delete: if false;
+    }
+
+    // ---------- Feedback: one per order (doc id = order id) ----------
+    match /feedback/{feedbackId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.hotelId == request.auth.uid);
+      allow create: if request.resource.data.keys().hasOnly(['hotelId', 'orderId', 'tableNumber', 'rating', 'comment', 'createdAt'])
+                    && request.resource.data.rating is int
+                    && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+                    && str(request.resource.data.comment, 0, 500)
+                    && str(request.resource.data.tableNumber, 0, 10)
+                    && stampedNow('createdAt')
+                    && (request.resource.data.orderId == ''
+                        || (request.resource.data.orderId == feedbackId
+                            && get(/databases/$(database)/documents/orders/$(feedbackId)).data.hotelId == request.resource.data.hotelId))
+                    && hotelIsLive(request.resource.data.hotelId);
+      allow update, delete: if false;
+    }
+
+    // ---------- Daily menu-scan counters ----------
+    match /hotelStats/{hotelId}/daily/{day} {
+      allow read: if isOwner(hotelId) || isAdmin();
+      allow create: if day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                    && request.resource.data.keys().hasOnly(['scans'])
+                    && request.resource.data.scans == 1;
+      allow update: if onlyChanges(['scans'])
+                    && request.resource.data.scans == resource.data.scans + 1;
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

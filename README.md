@@ -1,231 +1,117 @@
-# Scan2Serves - Digital Menu Platform
+# Scan2Serves - QR Menu & Table Ordering Platform
 
-A full-stack multi-hotel digital menu platform built with React + Firebase that provides QR-based menu access for customers.
+A multi-restaurant SaaS built with React + Firebase. Customers scan a table QR code, browse the menu, order, call a waiter and leave feedback, all without an app or login. Restaurants get a live kitchen board, analytics and printable QR posters. The platform admin approves restaurants and manages plans.
 
 ## Features
 
-### 🏨 Multi-Hotel Platform
-- Multiple hotels can register and manage their digital menus
-- Admin approval system for quality control
-- Unique QR codes for each hotel
+### Customer (`/menu/:qrId?table=N`, no login)
+- Mobile-first menu in the restaurant's chosen style (Royal / Modern / Botanical)
+- Veg / non-veg marks, spice level, today's specials, offer prices, sold-out items
+- Search, category chips, veg-only filter
+- Cart and **table ordering** with cooking notes
+- **Live order tracking** (Received → Preparing → Ready → Served)
+- **Call waiter / request bill** buttons
+- Star rating + comments after an order is served, or anytime from the Info tab
 
-### 👥 Three User Dashboards
+### Restaurant (`/hotel/register`, `/hotel/login`, `/hotel/dashboard`)
+- **Live orders**: real-time kitchen board with a chime on new orders, waiting-time alerts, cancel/advance status
+- **Table requests**: waiter calls and bill requests appear instantly
+- **Menu**: CRUD, photos, offers, specials, one-click in/out of stock
+- **Analytics**: revenue, orders, average order value, menu scans, scan-to-order conversion, best sellers, busiest hour, daily trend (7/30 days)
+- **Feedback**: rating distribution and comments
+- **Tables & QR**: table count, pause/resume ordering, general QR (PNG download), printable per-table QR posters
+- Profile, logo, gallery (max 6 photos), opening hours, password reset
 
-#### 1. Admin Dashboard
-- **Route**: `/admin/login`
-- **Credentials**: Username: `Sushant`, Password: `Shanku@09`
-- View all hotels with status filtering (Pending, Approved, Rejected)
-- Approve/Reject hotel registrations
-- Deactivate hotels
-- View detailed hotel information
+### Admin (`/admin/login`)
+- Approve / reject / deactivate / reactivate restaurants
+- Set plan (Free / Pro) per restaurant
+- Platform stats: restaurants, pending, active, orders and reviews in the last 30 days
 
-#### 2. Hotel Dashboard
-- **Routes**: `/hotel/register`, `/hotel/login`, `/hotel/dashboard`
-- Complete hotel profile management
-- Menu CRUD operations
-- Gallery photo management (max 6 photos)
-- Frame style selection (3 themes)
-- QR code generation
+### Plans
+`src/lib/constants.js` → `PLAN_LIMITS` (menu items, tables). Limits are enforced in the dashboard UI. Online billing is not built yet; the admin sets the plan manually.
 
-#### 3. Customer Menu View
-- **Route**: `/menu/:hotelQrId`
-- No login required
-- Mobile-first QR-friendly design
-- Hotel information and menu display
-- Search and category filtering
+## Tech stack
+React 18 + Vite, Tailwind CSS, Firebase (Auth, Firestore, Storage, optional App Check), react-qr-code, lucide-react. Everything runs on the free Firebase Spark plan. No Cloud Functions are needed.
 
-## Tech Stack
+## Setup
 
-- **Frontend**: React.js + Vite
-- **Styling**: Tailwind CSS
-- **Backend**: Firebase
-  - Authentication
-  - Firestore Database
-  - Storage
-- **QR Code**: qrcode.react
-- **Icons**: Lucide React
-
-## Getting Started
-
-### Prerequisites
-- Node.js (v14 or higher)
-- npm or yarn
-- Firebase project
-
-### Installation
-
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd Scan2Serves
-   ```
-
-2. **Install dependencies**
+1. **Install**
    ```bash
    npm install
    ```
-
-3. **Firebase Setup**
-   - Create a new Firebase project at [Firebase Console](https://console.firebase.google.com/)
-   - Enable Authentication (Email/Password)
-   - Create Firestore Database
-   - Set up Storage
-   - Get your Firebase configuration
-
-4. **Configure Firebase**
-   - Update `src/firebase/config.js` with your Firebase credentials:
-   ```javascript
-   const firebaseConfig = {
-     apiKey: "YOUR_API_KEY",
-     authDomain: "YOUR_AUTH_DOMAIN",
-     projectId: "YOUR_PROJECT_ID",
-     storageBucket: "YOUR_STORAGE_BUCKET",
-     messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
-     appId: "YOUR_APP_ID"
-   }
+2. **Create a Firebase project** at https://console.firebase.google.com
+   - Authentication → enable **Email/Password**
+   - Firestore Database → create (production mode)
+   - Storage → create
+   - Project settings → add a **Web app** and copy its config
+3. **Configure env**
+   ```bash
+   cp .env.example .env   # then fill in the VITE_* values
    ```
-
-5. **Deploy Firebase Rules**
-   - Copy contents of `firestore.rules` to your Firestore rules
-   - Copy contents of `storage.rules` to your Storage rules
-
-6. **Create Admin Account**
-   - Create an admin document in Firestore:
-   ```javascript
-   // In admins collection
-   {
-     username: "Sushant",
-     profilePhotoUrl: "",
-     createdAt: timestamp
-   }
+4. **Deploy rules and indexes** (needs the Firebase CLI: `npm i -g firebase-tools`, then `firebase login` and `firebase use --add`)
+   ```bash
+   firebase deploy --only firestore:rules,firestore:indexes,storage
    ```
-
-7. **Start Development Server**
+   The Storage rules check the `admins` collection in Firestore. Accept the cross-service permission prompt when you deploy.
+5. **Create the admin account**
+   - Authentication → Users → **Add user** (email + strong password)
+   - Copy the user's **UID**
+   - Firestore → create collection `admins` → document ID = that UID → any field, e.g. `{ name: "Owner" }`
+   - Sign in at `/admin/login`
+6. **Run**
    ```bash
    npm run dev
    ```
 
-## Project Structure
+## Testing
 
+```bash
+npm test               # unit tests (lib + services, Firestore mocked)
+npm run test:coverage  # same, with an 80% coverage gate
+npm run test:rules     # Firestore + Storage security rules on the local emulator (needs Java 11+)
+npm run test:all       # both
+```
+
+The rules tests run against a throwaway `demo-scan2serves` project and never touch your real Firebase. On Windows the emulator sometimes leaves a `java` process holding port 8080 after it exits. If the next run says "port taken", stop that process (`Get-NetTCPConnection -LocalPort 8080` shows its id).
+
+## Going live checklist
+- [ ] Set `VITE_PUBLIC_URL` to your real domain, **before** printing QR posters
+- [ ] Turn on **App Check** with reCAPTCHA v3, set `VITE_RECAPTCHA_SITE_KEY`, then enforce App Check for Firestore and Storage in the console. Customers write orders without logging in, and App Check is what stops scripted spam.
+- [ ] Add your domain under Authentication → Settings → **Authorized domains**
+- [ ] Set a budget alert in Google Cloud billing
+- [ ] Deploy: `npm run build`, then deploy `dist/` (Vercel and Netlify configs with security headers are included)
+
+## Data model (Firestore)
+
+| Collection | Doc id | Written by | Key fields |
+|---|---|---|---|
+| `admins` | admin uid | console only | – |
+| `hotels` | owner uid | owner (profile), admin (status/plan) | `qrCodeId`, `approvalStatus`, `isActive`, `plan`, `tableCount`, `acceptingOrders`, `frameStyle` |
+| `menuItems` | auto | owner | `hotelId`, `itemName`, `price`, `offerPrice`, `category`, `isVeg`, `spiceLevel`, `isSpecial`, `isAvailable` |
+| `orders` | auto | customer (create), owner (status) | `hotelId`, `tableNumber`, `items[]`, `total`, `status` |
+| `serviceRequests` | auto | customer (create), owner (resolve) | `hotelId`, `tableNumber`, `type`, `status` |
+| `feedback` | order id or auto | customer | `hotelId`, `rating`, `comment` |
+| `hotelStats/{hotelId}/daily/{YYYY-MM-DD}` | date | customer (+1 only) | `scans` |
+
+`firestore.rules` enforces all of this. For example, owners cannot approve themselves, customers can only create `new` orders for approved restaurants that are taking orders, and scan counters can only go up by 1.
+
+## Known limitations
+- Item prices in an order come from the customer's browser. The rules check the shape and range of the order but not each price against the menu. Staff see every line on the kitchen board before serving. Verifying prices on the server needs a Cloud Function, which requires the Blaze plan.
+- Payments and invoices are not built. Customers pay at the counter.
+
+## Project structure
 ```
 src/
-├── components/
-│   └── ProtectedRoute.jsx
-├── contexts/
-│   ├── AuthContext.jsx
-│   └── ToastContext.jsx
-├── firebase/
-│   ├── config.js
-│   └── services.js
-├── pages/
-│   ├── admin/
-│   │   ├── AdminLogin.jsx
-│   │   └── AdminDashboard.jsx
-│   ├── hotel/
-│   │   ├── HotelRegister.jsx
-│   │   ├── HotelLogin.jsx
-│   │   └── HotelDashboard.jsx
-│   ├── customer/
-│   │   └── CustomerMenu.jsx
-│   └── LandingPage.jsx
-├── App.jsx
-├── main.jsx
-└── index.css
+├── components/        ErrorBoundary, PageLoader, ProtectedRoute, VegMark
+├── contexts/          AuthContext, ToastContext
+├── firebase/          config.js, services.js
+├── hooks/             useLiveOrders, useStoredState
+├── lib/               analytics, constants, format, urls
+└── pages/
+    ├── admin/         AdminLogin, AdminDashboard
+    ├── customer/      CustomerMenu, CartSheet, MenuItemRow, OrderTracker, FeedbackForm, InfoPanel, frames
+    └── hotel/         HotelRegister, HotelLogin, HotelDashboard, QrPosters, dashboard/*
 ```
-
-## Database Structure
-
-### Hotels Collection
-```javascript
-{
-  hotelId: string,
-  hotelName: string,
-  ownerName: string,
-  email: string,
-  phone: string,
-  address: string,
-  description: string,
-  hotelPhotos: array (max 6),
-  profilePhotoUrl: string,
-  approvalStatus: "pending" | "approved" | "rejected",
-  isActive: boolean,
-  frameStyle: "royal" | "modern" | "botanical",
-  qrCodeId: string,
-  userId: string,
-  createdAt: timestamp,
-  approvedAt: timestamp
-}
-```
-
-### Menu Items Collection
-```javascript
-{
-  itemId: string,
-  hotelId: string,
-  itemName: string,
-  description: string,
-  price: number,
-  category: string,
-  itemPhotoUrl: string,
-  isAvailable: boolean,
-  createdAt: timestamp
-}
-```
-
-### Admins Collection
-```javascript
-{
-  username: string,
-  profilePhotoUrl: string,
-  createdAt: timestamp
-}
-```
-
-## Frame Styles
-
-1. **Royal Palace**: Dark wood background with gold ornamental borders
-2. **Modern Luxe**: Navy gradient with neon geometric corners
-3. **Botanical Garden**: Soft mint watercolor with floral decorations
-
-## Deployment
-
-### Frontend (Vercel/Netlify)
-1. Build the project:
-   ```bash
-   npm run build
-   ```
-2. Deploy the `dist` folder to Vercel or Netlify
-
-### Firebase
-1. Deploy Firestore rules:
-   ```bash
-   firebase deploy --only firestore:rules
-   ```
-2. Deploy Storage rules:
-   ```bash
-   firebase deploy --only storage
-   ```
-
-## Security Features
-
-- Protected routes for admin and hotel dashboards
-- Firestore security rules for data access control
-- Storage rules for file upload restrictions
-- Hotel approval system
-- Maximum photo upload limits (6 photos per hotel)
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
 
 ## License
-
-This project is licensed under the MIT License.
-
-## Support
-
-For support and questions, please open an issue in the repository.
+MIT

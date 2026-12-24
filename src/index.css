@@ -7,33 +7,136 @@
     @apply border-gray-200;
   }
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-paper text-ink font-body antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  h1, h2, h3 {
+    @apply font-display tracking-tight;
+  }
+  ::selection {
+    @apply bg-saffron/40;
   }
 }
 
 @layer components {
+  /* Buttons: one height, one radius, visible focus everywhere. */
+  .btn-base {
+    @apply inline-flex items-center justify-center whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold
+      transition-[background-color,border-color,color,transform,box-shadow] duration-200 ease-out-expo
+      focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600
+      active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
+  }
+
   .btn-primary {
-    @apply bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors duration-200 font-medium;
+    @apply btn-base bg-ink text-cream hover:bg-brand-600;
   }
-  
+
   .btn-secondary {
-    @apply bg-gray-200 text-gray-800 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors duration-200 font-medium;
+    @apply btn-base border border-gray-300 bg-cream text-ink hover:border-ink;
   }
-  
+
   .btn-danger {
-    @apply bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors duration-200 font-medium;
+    @apply btn-base bg-brand-600 text-cream hover:bg-brand-700;
   }
-  
+
+  .btn-ghost {
+    @apply btn-base text-gray-600 hover:bg-gray-100 hover:text-ink;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 transition-colors
+      hover:bg-gray-100 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600;
+  }
+
   .input-field {
-    @apply w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent;
+    @apply block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-gray-400
+      transition-colors focus:border-ink focus:outline-none focus:ring-2 focus:ring-saffron/50;
   }
-  
+
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-gray-700;
+  }
+
   .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-200 p-6;
+    @apply rounded-2xl border border-gray-200 bg-cream p-6 shadow-[0_1px_2px_rgba(29,22,17,0.04)];
   }
-  
+
+  /* Lifts on hover; for clickable or highlighted surfaces. */
+  .card-hover {
+    @apply transition-[transform,box-shadow,border-color] duration-300 ease-out-expo
+      hover:-translate-y-1 hover:border-gray-300 hover:shadow-[0_14px_30px_-12px_rgba(29,22,17,0.25)];
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold;
+  }
+
+  .eyebrow {
+    @apply font-mono text-xs uppercase tracking-[0.25em] text-brand-600;
+  }
+
+  .page-title {
+    @apply font-display text-3xl font-bold tracking-tight text-ink;
+  }
+
   .skeleton {
-    @apply animate-pulse bg-gray-200 rounded;
+    @apply animate-shimmer rounded-2xl bg-[length:200%_100%];
+    background-image: linear-gradient(90deg, theme(colors.gray.200) 0%, theme(colors.gray.100) 50%, theme(colors.gray.200) 100%);
+  }
+
+  .modal-backdrop {
+    @apply fixed inset-0 z-50 flex items-end justify-center animate-backdrop bg-ink/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4;
+  }
+
+  .modal-panel {
+    @apply max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-cream p-6 animate-sheet shadow-2xl sm:max-w-lg sm:rounded-3xl;
+  }
+
+  /* Landing page */
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.11 0 0 0 0 0.08 0 0 0 0 0.06 0 0 0 0.07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .ticket-edge {
+    --tooth: 8px;
+    mask: radial-gradient(circle var(--tooth) at 50% 0, transparent 98%, #000) 0 0 / calc(var(--tooth) * 2.2) 51% repeat-x,
+          radial-gradient(circle var(--tooth) at 50% 100%, transparent 98%, #000) 0 100% / calc(var(--tooth) * 2.2) 51% repeat-x;
+  }
+
+  /* Underline that sweeps in from the left on hover. */
+  .link-sweep {
+    @apply relative transition-colors hover:text-chilli after:absolute after:-bottom-1 after:left-0 after:h-0.5 after:w-full after:origin-left after:scale-x-0 after:rounded-full after:bg-chilli after:transition-transform after:duration-300 after:ease-out-expo hover:after:scale-x-100;
+  }
+
+  .btn-ink {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink px-6 py-3 font-semibold text-cream transition
+      hover:bg-chilli focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-chilli active:scale-[0.98];
+  }
+
+  .btn-line {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-ink px-6 py-3 font-semibold text-ink transition
+      hover:bg-ink hover:text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-chilli active:scale-[0.98];
+  }
+}
+
+/* Scroll reveal: useReveal adds .is-visible when the element enters the viewport. */
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1), transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 90ms);
+}
+.reveal.is-visible { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-safe-only { animation: none !important; transform: none !important; }
+  .reveal { opacity: 1; transform: none; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }
