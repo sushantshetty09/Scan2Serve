@@ -99,7 +99,7 @@ const HeroVisual = () => {
   }, [reduced])
 
   return (
-    <div className="relative mx-auto h-[560px] w-full max-w-[460px]" aria-hidden="true">
+    <div className="relative mx-auto -mb-20 h-[560px] w-full max-w-[460px] origin-top scale-[0.84] min-[400px]:mb-0 min-[400px]:scale-100" aria-hidden="true">
       <div className="absolute inset-x-6 top-10 bottom-6 rounded-[3rem] bg-saffron/25 rotate-[-6deg]" />
       <div className="absolute left-0 top-0 motion-safe-only animate-rise">
         <Phone />
